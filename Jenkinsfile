@@ -32,16 +32,15 @@ pipeline {
                         returnStdout: true
                     ).trim()
 
-                    env.IMAGE_TAG = "${env.BUILD_NUMBER}-${gitSha}"
+                   env.IMAGE_TAG = "${BUILD_NUMBER}-${gitSha}"
 
                     echo "Building image: ${env.IMAGE_NAME}:${env.IMAGE_TAG}"
                 }
 
                 sh '''
-                    docker build \
-                        -f multi-stage-dockerfile \
-                        -t "$IMAGE_NAME:$IMAGE_TAG" .
-                '''
+    docker build -f multi-stage-dockerfile \
+    -t "$IMAGE_NAME:$IMAGE_TAG" .
+'''
             }
         }
 
