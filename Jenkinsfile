@@ -77,6 +77,7 @@ pipeline {
                     passwordVariable: 'DOCKER_PASS'
                 )]) {
                     sh '''
+			IMAGE_TAG=$(cat .image_tag)
                         echo "$DOCKER_PASS" | docker login \
                             -u "$DOCKER_USER" --password-stdin
 
@@ -95,6 +96,7 @@ pipeline {
                 }
 
                 sh '''
+			IMAGE_TAG=$(cat .image_tag)
                     docker rm -f "$CONTAINER_NAME" || true
 
                     docker run -d \
