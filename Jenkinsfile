@@ -2,10 +2,15 @@
 pipeline {
     agent any
 
+    options {
+        skipDefaultCheckout(true)
+    }
+
     environment {
         IMAGE_NAME = "santhisirisha/kanban-dashboard"
         CONTAINER_NAME = "kanban-dashboard"
         APP_PORT = "8081"
+        IMAGE_TAG = ""
         PREVIOUS_IMAGE = ""
         DEPLOY_ATTEMPTED = "false"
     }
@@ -33,7 +38,9 @@ pipeline {
                 }
 
                 sh '''
-                    docker build -f multi-stage-dockerfile -t $IMAGE_NAME:$IMAGE_TAG .
+                    docker build \
+                        -f multi-stage-dockerfile \
+                        -t "$IMAGE_NAME:$IMAGE_TAG" .
                 '''
             }
         }
@@ -49,7 +56,7 @@ pipeline {
                         echo "$DOCKER_PASS" | docker login \
                             -u "$DOCKER_USER" --password-stdin
 
-                        docker push $IMAGE_NAME:$IMAGE_TAG
+                        docker push "$IMAGE_NAME:$IMAGE_TAG"
 
                         docker logout
                     '''
@@ -65,30 +72,40 @@ pipeline {
                         returnStdout: true
                     ).trim()
 
-                    if (!env.PREVIOUS_IMAGE) {
-                        env.PREVIOUS_IMAGE = "${env.IMAGE_NAME}:v1"
-                    }
-
-                    echo "Rollback image: ${env.PREVIOUS_IMAGE}"
+                    echo "Previous image: ${env.PREVIOUS_IMAGE ?: 'None - First Deployment'}"
                 }
 
-                sh '''
-                    docker pull "$PREVIOUS_IMAGE"
-                    docker pull "$IMAGE_NAME:$IMAGE_TAG"
-                '''
+                withCredentials([usernamePassword(
+                    credentialsId: 'dockerhub-credentials',
+                    usernameVariable: 'DOCKER_USER',
+                    passwordVariable: 'DOCKER_PASS'
+                )]) {
+                    sh '''
+                        echo "$DOCKER_PASS" | docker login \
+                            -u "$DOCKER_USER" --password-stdin
+
+                        docker pull "$IMAGE_NAME:$IMAGE_TAG"
+
+                        if [ -n "$PREVIOUS_IMAGE" ]; then
+                            docker pull "$PREVIOUS_IMAGE"
+                        fi
+
+                        docker logout
+                    '''
+                }
 
                 script {
                     env.DEPLOY_ATTEMPTED = 'true'
                 }
 
                 sh '''
-                    docker rm -f $CONTAINER_NAME || true
+                    docker rm -f "$CONTAINER_NAME" || true
 
                     docker run -d \
-                        --name $CONTAINER_NAME \
+                        --name "$CONTAINER_NAME" \
                         --restart unless-stopped \
-                        -p $APP_PORT:8080 \
-                        $IMAGE_NAME:$IMAGE_TAG
+                        -p "$APP_PORT:8080" \
+                        "$IMAGE_NAME:$IMAGE_TAG"
                 '''
             }
         }
@@ -97,6 +114,7 @@ pipeline {
             steps {
                 sh '''
                     for i in $(seq 1 12); do
+
                         if curl -fsS http://localhost:$APP_PORT/; then
                             echo "Health check passed!"
                             exit 0
@@ -114,26 +132,41 @@ pipeline {
     }
 
     post {
+
         success {
             echo 'SUCCESS: All pipeline stages completed!'
+            echo 'Docker image built, pushed and deployed successfully.'
         }
 
         failure {
-            echo 'FAILURE: Pipeline failed. Starting rollback.'
+            echo 'FAILURE: Pipeline failed. Checking rollback.'
 
             script {
                 if (env.DEPLOY_ATTEMPTED == 'true') {
-                    sh '''
-                        docker rm -f $CONTAINER_NAME || true
 
-                        docker run -d \
-                            --name $CONTAINER_NAME \
-                            --restart unless-stopped \
-                            -p $APP_PORT:8080 \
-                            $PREVIOUS_IMAGE
-                    '''
+                    if (env.PREVIOUS_IMAGE?.trim()) {
 
-                    echo "Rollback attempted using $PREVIOUS_IMAGE"
+                        sh '''
+                            docker rm -f "$CONTAINER_NAME" || true
+
+                            docker run -d \
+                                --name "$CONTAINER_NAME" \
+                                --restart unless-stopped \
+                                -p "$APP_PORT:8080" \
+                                "$PREVIOUS_IMAGE"
+                        '''
+
+                        echo "Rollback attempted using ${env.PREVIOUS_IMAGE}"
+
+                    } else {
+
+                        sh '''
+                            docker rm -f "$CONTAINER_NAME" || true
+                        '''
+
+                        echo 'No previous image available for rollback.'
+                    }
+
                 } else {
                     echo 'Deployment was not attempted. No rollback required.'
                 }
