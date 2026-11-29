@@ -10,7 +10,7 @@ pipeline {
         IMAGE_NAME = "santhisirisha/kanban-dashboard"
         CONTAINER_NAME = "kanban-dashboard"
         APP_PORT = "8081"
-        IMAGE_TAG = ""
+        
         PREVIOUS_IMAGE = ""
         DEPLOY_ATTEMPTED = "false"
     }
@@ -25,43 +25,40 @@ pipeline {
         }
 
         stage('Docker Build and Tag') {
-            steps {
-                script {
-                    def gitSha = sh(
-                        script: 'git rev-parse --short HEAD',
-                        returnStdout: true
-                    ).trim()
+    steps {
+        sh '''
+            IMAGE_TAG="${BUILD_NUMBER}-$(git rev-parse --short HEAD)"
+            echo "$IMAGE_TAG" > .image_tag
 
-                   env.IMAGE_TAG = "${BUILD_NUMBER}-${gitSha}"
+            echo "Building image: $IMAGE_NAME:$IMAGE_TAG"
 
-                    echo "Building image: ${env.IMAGE_NAME}:${env.IMAGE_TAG}"
-                }
+            docker build \
+                -f multi-stage-dockerfile \
+                -t "$IMAGE_NAME:$IMAGE_TAG" .
+        '''
+    }
+}
 
-                sh '''
-    docker build -f multi-stage-dockerfile \
-    -t "$IMAGE_NAME:$IMAGE_TAG" .
-'''
-            }
+       stage('Registry Login and Push') {
+    steps {
+        withCredentials([usernamePassword(
+            credentialsId: 'dockerhub-credentials',
+            usernameVariable: 'DOCKER_USER',
+            passwordVariable: 'DOCKER_PASS'
+        )]) {
+            sh '''
+                IMAGE_TAG=$(cat .image_tag)
+
+                echo "$DOCKER_PASS" | docker login \
+                    -u "$DOCKER_USER" --password-stdin
+
+                docker push "$IMAGE_NAME:$IMAGE_TAG"
+
+                docker logout
+            '''
         }
-
-        stage('Registry Login and Push') {
-            steps {
-                withCredentials([usernamePassword(
-                    credentialsId: 'dockerhub-credentials',
-                    usernameVariable: 'DOCKER_USER',
-                    passwordVariable: 'DOCKER_PASS'
-                )]) {
-                    sh '''
-                        echo "$DOCKER_PASS" | docker login \
-                            -u "$DOCKER_USER" --password-stdin
-
-                        docker push "$IMAGE_NAME:$IMAGE_TAG"
-
-                        docker logout
-                    '''
-                }
-            }
-        }
+    }
+}
 
         stage('Deploy to EC2') {
             steps {
@@ -84,7 +81,7 @@ pipeline {
                             -u "$DOCKER_USER" --password-stdin
 
                         docker pull "$IMAGE_NAME:$IMAGE_TAG"
-
+                          IMAGE_TAG=$(cat .image_tag)
                         if [ -n "$PREVIOUS_IMAGE" ]; then
                             docker pull "$PREVIOUS_IMAGE"
                         fi
@@ -105,6 +102,7 @@ pipeline {
                         --restart unless-stopped \
                         -p "$APP_PORT:8080" \
                         "$IMAGE_NAME:$IMAGE_TAG"
+IMAGE_TAG=$(cat .image_tag)
                 '''
             }
         }
