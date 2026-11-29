@@ -71,3 +71,7 @@ export default defineConfig([
   },
 ])
 ```
+
+Task 8 - Docker Hub credential fix test
+
+Task 8 - Docker Hub credential fix test
